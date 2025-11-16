@@ -1,0 +1,19 @@
+bin/
+*.exe
+*.test
+*.out
+coverage/
+
+# Module cache / build artifacts
+vendor/
+
+go.sum.backup
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# IDEs
+.vscode/
+.idea/

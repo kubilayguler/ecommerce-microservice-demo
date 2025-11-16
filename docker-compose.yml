@@ -1,0 +1,201 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: ecommerce-postgres
+    restart: unless-stopped
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:-postgres}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-postgres}"
+      POSTGRES_DB: "${POSTGRES_DB:-ecommerce}"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/create-databases.sql:/docker-entrypoint-initdb.d/create-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - app
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.1
+    container_name: ecommerce-zookeeper
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: "${ZOOKEEPER_PORT:-2181}"
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "${ZOOKEEPER_PORT:-2181}:2181"
+    healthcheck:
+      test: ["CMD-SHELL", "echo ruok | nc localhost 2181 | grep imok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - zookeeper-data:/var/lib/zookeeper/data
+    networks:
+      - app
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.1
+    container_name: ecommerce-kafka
+    restart: unless-stopped
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    ports:
+      - "${KAFKA_BROKER_PORT:-9092}:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:${KAFKA_BROKER_PORT:-9092}
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "kafka-broker-api-versions --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    networks:
+      - app
+
+  kafka-setup:
+    image: confluentinc/cp-kafka:7.5.1
+    container_name: ecommerce-kafka-setup
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command: >-
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:9092 --topic product-events --partitions 1 --replication-factor 1 &&
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:9092 --topic stock-events --partitions 1 --replication-factor 1 &&
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:9092 --topic price-events --partitions 1 --replication-factor 1 &&
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:9092 --topic index-acks --partitions 1 --replication-factor 1
+    restart: "no"
+    networks:
+      - app
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    container_name: ecommerce-elasticsearch
+    restart: unless-stopped
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - "ES_JAVA_OPTS=${ELASTICSEARCH_JAVA_OPTS:--Xms512m -Xmx512m}"
+    ports:
+      - "${ELASTICSEARCH_PORT:-9200}:9200"
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9200/_cluster/health"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+    networks:
+      - app
+
+  index-service:
+    build: ./index-service
+    container_name: ecommerce-index-service
+    restart: unless-stopped
+    env_file:
+      - ./index-service/.env
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    ports:
+      - "${INDEX_SERVICE_PORT:-8090}:8090"
+    networks:
+      - app
+
+  product-service:
+    build: ./product-service
+    container_name: ecommerce-product-service
+    restart: unless-stopped
+    env_file:
+      - ./product-service/.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka-setup:
+        condition: service_completed_successfully
+      elasticsearch:
+        condition: service_healthy
+    ports:
+      - "${PRODUCT_SERVICE_PORT:-8081}:8081"
+    networks:
+      - app
+
+  stock-service:
+    build: ./stock-service
+    container_name: ecommerce-stock-service
+    restart: unless-stopped
+    env_file:
+      - ./stock-service/.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka-setup:
+        condition: service_completed_successfully
+      elasticsearch:
+        condition: service_healthy
+    ports:
+      - "${STOCK_SERVICE_PORT:-8082}:8082"
+    networks:
+      - app
+
+  price-service:
+    build: ./price-service
+    container_name: ecommerce-price-service
+    restart: unless-stopped
+    env_file:
+      - ./price-service/.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka-setup:
+        condition: service_completed_successfully
+      elasticsearch:
+        condition: service_healthy
+    ports:
+      - "${PRICE_SERVICE_PORT:-8083}:8083"
+    networks:
+      - app
+
+  frontend:
+    build: ./frontend
+    container_name: ecommerce-frontend
+    restart: unless-stopped
+    depends_on:
+      product-service:
+        condition: service_started
+      stock-service:
+        condition: service_started
+      price-service:
+        condition: service_started
+    ports:
+      - "${FRONTEND_PORT:-5173}:80"
+    networks:
+      - app
+
+volumes:
+  postgres-data:
+  elasticsearch-data:
+  kafka-data:
+  zookeeper-data:
+
+networks:
+  app:
+    driver: bridge

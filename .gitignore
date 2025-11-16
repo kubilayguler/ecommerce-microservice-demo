@@ -1,0 +1,48 @@
+# IDEs and editors
+.vscode/
+.idea/
+*.iml
+*.ipr
+*.iws
+*.sw?
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+*.pem
+*.key
+
+# Node / frontend
+node_modules/
+**/node_modules/
+.dist/
+dist/
+dist-ssr/
+build/
+
+# Java / Spring
+**/target/
+**/build/
+
+# Go
+**/bin/
+**/cover.out
+
+# Logs & temp
+logs/
+**/logs/
+*.log
+*.tmp
+*.pid
+*.gz
+
+# Docker artifacts
+docker-data/

@@ -1,0 +1,3 @@
+CREATE DATABASE products_db;
+CREATE DATABASE prices_db;
+CREATE DATABASE stocks_db;
